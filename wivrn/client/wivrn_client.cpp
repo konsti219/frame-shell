@@ -190,8 +190,8 @@ void wivrn_session::handshake(T address, bool tcp_only, crypto::key & headset_ke
 	(void)std::get<to_headset::handshake>(receive(10s, bool(stream)));
 }
 
-wivrn_session::wivrn_session(sockaddr_in6 address, bool tcp_only, bool multilink_enabled, crypto::key & headset_keypair, std::function<std::string(int fd)> pin_enter) :
-        control(address), stream(), multilink_enabled_(multilink_enabled), address(address.sin6_addr)
+wivrn_session::wivrn_session(sockaddr_in6 address, bool tcp_only, bool multilink_enabled, crypto::key & headset_keypair, std::function<std::string(int fd)> pin_enter, const wivrn::network_endpoint * source) :
+        control(address, source), stream(), multilink_enabled_(multilink_enabled), address(address.sin6_addr)
 {
 	try
 	{
@@ -203,8 +203,8 @@ wivrn_session::wivrn_session(sockaddr_in6 address, bool tcp_only, bool multilink
 	}
 }
 
-wivrn_session::wivrn_session(sockaddr_in address, bool tcp_only, bool multilink_enabled, crypto::key & headset_keypair, std::function<std::string(int fd)> pin_enter) :
-        control(address), stream(), multilink_enabled_(multilink_enabled), address(address.sin_addr)
+wivrn_session::wivrn_session(sockaddr_in address, bool tcp_only, bool multilink_enabled, crypto::key & headset_keypair, std::function<std::string(int fd)> pin_enter, const wivrn::network_endpoint * source) :
+        control(address, source), stream(), multilink_enabled_(multilink_enabled), address(address.sin_addr)
 {
 	try
 	{

@@ -9,7 +9,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <fstream>
 #include <ifaddrs.h>
+#include <net/if_arp.h>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -94,7 +96,13 @@ network_endpoint describe_endpoint(const sockaddr * address, std::string interfa
 	return result;
 }
 
-// WIVRN_MULTILINK_INTERFACES: comma separated interface names; unset or empty allows every interface.
+bool network_interfaces_restricted()
+{
+	const char * allowed = std::getenv("WIVRN_MULTILINK_INTERFACES");
+	return allowed and *allowed;
+}
+
+// Explicit selections can include tunnels for testing.
 static bool interface_allowed(std::string_view name)
 {
 	const char * allowed = std::getenv("WIVRN_MULTILINK_INTERFACES");
@@ -126,6 +134,16 @@ std::vector<network_endpoint> local_endpoints(uint16_t port, bool include_loopba
 			continue;
 		if (not interface_allowed(a->ifa_name))
 			continue;
+		if (not network_interfaces_restricted())
+		{
+			if (a->ifa_flags & IFF_POINTOPOINT)
+				continue;
+			// WireGuard uses ARPHRD_NONE and may expose no point-to-point flag.
+			int type = 0;
+			std::ifstream("/sys/class/net/" + std::string(a->ifa_name) + "/type") >> type;
+			if (type == ARPHRD_NONE or type == ARPHRD_TUNNEL or type == ARPHRD_TUNNEL6)
+				continue;
+		}
 		auto endpoint = describe_endpoint(a->ifa_addr, a->ifa_name);
 		endpoint.port = port;
 		if (std::ranges::find(result, endpoint) == result.end())
@@ -134,6 +152,19 @@ std::vector<network_endpoint> local_endpoints(uint16_t port, bool include_loopba
 			break;
 	}
 	return result;
+}
+
+void bind_network_source(int fd, const network_endpoint & local)
+{
+	const auto address = parse_endpoint(local);
+#ifdef __ANDROID__
+	std::lock_guard lock(network_mutex);
+	if (auto i = network_handles.find(local.interface); i != network_handles.end())
+		if (android_setsocknetwork(i->second, fd) != 0)
+			throw std::system_error(errno, std::generic_category(), "Binding socket to Android network");
+#endif
+	if (::bind(fd, reinterpret_cast<const sockaddr *>(&address.address), address.size) != 0)
+		throw std::system_error(errno, std::generic_category(), "Binding network source address");
 }
 
 int open_network_socket(const network_endpoint & local)
@@ -147,14 +178,7 @@ int open_network_socket(const network_endpoint & local)
 		int enabled = 1;
 		if (address.address.ss_family == AF_INET6)
 			setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &enabled, sizeof(enabled));
-#ifdef __ANDROID__
-		std::lock_guard lock(network_mutex);
-		if (auto i = network_handles.find(local.interface); i != network_handles.end())
-			if (android_setsocknetwork(i->second, fd) != 0)
-				throw std::system_error(errno, std::generic_category(), "Binding socket to Android network");
-#endif
-		if (::bind(fd, reinterpret_cast<const sockaddr *>(&address.address), address.size) != 0)
-			throw std::system_error(errno, std::generic_category(), "Binding network source address");
+		bind_network_source(fd, local);
 		int buffer = 2 * 1024 * 1024;
 		setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &buffer, sizeof(buffer));
 		setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &buffer, sizeof(buffer));

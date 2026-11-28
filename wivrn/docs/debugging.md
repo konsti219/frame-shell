@@ -393,7 +393,7 @@ The log is located at `$XDG_STATE_HOME/xrizer/xrizer.txt`, or `$HOME/.local/stat
 | Variable | Description |
 |----------|-------------|
 | `WIVRN_DUMP_VIDEO` | Path to dump video frames (e.g., `/tmp/video-dump`) |
-| `WIVRN_MULTILINK_INTERFACES` | Comma separated interface names that multi-link may use (e.g., `wlp9s0`); unset uses every interface |
+| `WIVRN_MULTILINK_INTERFACES` | Comma-separated local interface names for discovery, connecting, and multi-link (e.g., `wlp9s0`). By default, point-to-point interfaces and common tunnel types are excluded. |
 | `WIVRN_TEST_NETWORK_PROFILE` | Host-only test hook: absolute path of a CSV file whose first line is an absolute PC monotonic start time in nanoseconds, followed by rows of `offset_ms,duration_ms,delay_ms,jitter_ms,loss_per_mille,rate_bps`. It delays and drops encrypted multi-link UDP datagrams, including probes and acknowledgments; SSH and control TCP are unaffected. A zero rate adds no bandwidth ceiling. Disabled when unset |
 | `WIVRN_TEST_NETWORK_LOG` | Directory for the impairment hook's log |
 | `WIVRN_FRAME_LOG` | Server: file to append per-frame records to, for [streaming tests on real hardware](#streaming-on-real-hardware) |

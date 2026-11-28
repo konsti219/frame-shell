@@ -20,6 +20,7 @@
 #pragma once
 
 #include "crypto.h"
+#include "network.h"
 #include "wivrn_serialization.h"
 
 #include <atomic>
@@ -144,8 +145,8 @@ class TCP : public fd_base
 
 public:
 	TCP() = default;
-	TCP(sockaddr_in6 address);
-	TCP(sockaddr_in address);
+	TCP(sockaddr_in6 address, const network_endpoint * source = nullptr);
+	TCP(sockaddr_in address, const network_endpoint * source = nullptr);
 	explicit TCP(int fd);
 
 	deserialization_packet receive_raw();

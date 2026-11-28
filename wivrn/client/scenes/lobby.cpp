@@ -281,8 +281,39 @@ std::unique_ptr<wivrn_session> scenes::lobby::connect_to_session(wivrn_discover:
 	if (not multilink_enabled)
 		wivrn::prefer_low_latency(service.addresses);
 
-	std::string error;
+	struct connection_path
+	{
+		const wivrn_discover::service::address & destination;
+		const network_endpoint * source;
+	};
+	const auto sources = local_endpoints(0, true);
+	std::vector<connection_path> paths;
 	for (const auto & entry: service.addresses)
+	{
+		if (entry.interface.empty() and not network_interfaces_restricted())
+		{
+			paths.push_back({entry, nullptr});
+			continue;
+		}
+		const auto destination = std::visit([](const auto & address) {
+			return describe_endpoint(reinterpret_cast<const sockaddr *>(&address));
+		}, entry.address);
+		const bool loopback = destination.address.starts_with("127.") or destination.address == "::1";
+		const auto family = parse_endpoint(destination).address.ss_family;
+		for (const auto & source: sources)
+		{
+			if (not entry.interface.empty() and entry.interface != source.interface)
+				continue;
+			const bool source_loopback = source.address.starts_with("127.") or source.address == "::1";
+			if (source_loopback == loopback and parse_endpoint(source).address.ss_family == family)
+				paths.push_back({entry, &source});
+		}
+	}
+	if (paths.empty())
+		throw std::runtime_error(_("The selected network interface is unavailable"));
+
+	std::string error;
+	for (const auto & [entry, source]: paths)
 	{
 		std::string address_string = std::visit([](const auto & address) {
 			return ip_address_to_string(address);
@@ -296,7 +327,7 @@ std::unique_ptr<wivrn_session> scenes::lobby::connect_to_session(wivrn_discover:
 		{
 			spdlog::info("Connection to {}", address_string);
 
-			return std::visit([this, &service, multilink_enabled](auto & address) {
+			return std::visit([this, &service, multilink_enabled, source](auto & address) {
 				return std::make_unique<wivrn_session>(address, service.tcp_only, multilink_enabled, keypair, [&](int fd) {
 					auto request = pin_request.lock();
 					request->pin_requested = true;
@@ -337,7 +368,7 @@ std::unique_ptr<wivrn_session> scenes::lobby::connect_to_session(wivrn_discover:
 						throw connection_cancelled{};
 
 					return request->pin;
-				});
+				}, source);
 			},
 			                  entry.address);
 		}
