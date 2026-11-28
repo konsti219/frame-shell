@@ -167,7 +167,7 @@ int main(int argc, char ** argv)
 	};
 	const auto repairs_before = repairs_over_second();
 	// An acknowledgement reports the loss once a later packet on that path arrives, so small
-	// markers follow each attempt.
+	// reliable markers follow each attempt so both paths carry a later packet.
 	const std::vector<uint8_t> marker(16, 0x4d);
 	// Path choice depends on timing, so resend until a copy crosses the lossy relay.
 	for (int attempt = 0; attempt < 10 and first.drop_large; ++attempt)
@@ -176,7 +176,7 @@ int main(int argc, char ** argv)
 		for (int i = 0; i < 4; ++i)
 		{
 			std::this_thread::sleep_for(2ms);
-			send(client, marker, false);
+			send(client, marker, true);
 		}
 		check(wait_for([&] {
 			auto packet = server.receive_raw();
@@ -378,6 +378,26 @@ int main(int argc, char ** argv)
 		relay credit_relay(credit_server.endpoints().front());
 		multilink credit_client(false, credit_key, {{"127.0.0.14", "b"}}, {credit_relay.endpoint}, false);
 		check(wait_for([&] { return active_links(credit_client) == 1; }));
+		// A dropped video shard stays missing until the video layer requests it.
+		credit_relay.drop_large = 1;
+		serialization_packet shard;
+		shard.serialize(std::vector<uint8_t>(700, 0x59));
+		const auto deadline = std::chrono::steady_clock::now() + 250ms;
+		credit_client.send_video_raw(std::move(shard), deadline);
+		check(wait_for([&] { return credit_relay.drop_large == 0; }));
+		std::this_thread::sleep_for(2ms);
+		send(credit_client, {0x42}, true);
+		check(wait_for([&] {
+			auto packet = credit_server.receive_raw();
+			if (packet.empty())
+				return false;
+			check(packet.deserialize<std::vector<uint8_t>>() == std::vector<uint8_t>{0x42});
+			return true;
+		}));
+		std::this_thread::sleep_until(deadline + 10ms);
+		check(credit_server.receive_raw().empty());
+		check(credit_client.statistics().front().repairs_sent == 0);
+
 		credit_relay.drop_server_size = 49;
 		credit_relay.drop_server_count = 1;
 		send(credit_client, {1}, true);

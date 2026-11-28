@@ -269,7 +269,6 @@ struct multilink::implementation
 		std::vector<uint8_t> payload;
 		clock::time_point deadline{};
 		bool reliable = false;
-		bool video = false;
 		// An acknowledgement reported it missing while acknowledging a later packet on its path
 		bool missing = false;
 	};
@@ -711,9 +710,9 @@ struct multilink::implementation
 					sent.message = id;
 					sent.fragment = fragment;
 				}
-				if ((type == kind::data or type == kind::video) and deadline != clock::time_point{})
+				// Video shards have their own FEC and NACK handling.
+				if (type == kind::data and deadline != clock::time_point{})
 				{
-					sent.video = type == kind::video;
 					sent.message = id;
 					sent.fragment = fragment;
 					sent.count = count;
@@ -1552,10 +1551,9 @@ struct multilink::implementation
 			// Prefer another path; the original path is the fallback, unless nothing sent on it since
 			// was acknowledged and another path can take over its traffic.
 			const bool failing = paths[repair.path_index].latest_acked_send < repair.time;
-			const auto & allowed = repair.video ? video_members : candidates;
 			std::vector<size_t> order;
-			for (size_t i: allowed)
-				if (i != repair.path_index and std::ranges::contains(candidates, i))
+			for (size_t i: candidates)
+				if (i != repair.path_index)
 					order.push_back(i);
 			if (std::ranges::contains(candidates, repair.path_index) and not(failing and not order.empty()))
 				order.push_back(repair.path_index);
@@ -1577,7 +1575,7 @@ struct multilink::implementation
 				if (paced or out_of_credit or too_late)
 					continue;
 				if (not transmit(i,
-				                 repair.video ? kind::video : kind::data,
+				                 kind::data,
 				                 repair.message,
 				                 repair.fragment,
 				                 repair.count,
