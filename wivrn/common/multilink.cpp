@@ -1134,7 +1134,7 @@ struct multilink::implementation
 				selected.next_control = std::max(selected.next_control, now - 2ms) + duration * control_share;
 			transmit(best, message_kind(m), m.id, fragment, fragments, payload, m.deadline);
 
-			if ((m.reliable or m.protect or m.data.size() < 512) and candidates.size() > 1)
+			if ((m.reliable or m.protect) and candidates.size() > 1)
 			{
 				const auto alternate = *std::ranges::find_if(candidates, [best](size_t i) { return i != best; });
 				transmit(alternate, message_kind(m), m.id, fragment, fragments, payload);

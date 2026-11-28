@@ -248,7 +248,7 @@ void wivrn::wivrn_connection::init(std::stop_token stop_token, std::function<voi
 		auto primary = describe_endpoint(reinterpret_cast<const sockaddr *>(&server_address));
 		auto local = local_endpoints(port, primary.address.starts_with("127.") or primary.address == "::1");
 		stream = decltype(stream)(true, multilink_key, std::move(local));
-		stream.set_options({.fec_group_size = uint8_t(config.multilink_fec ? 4 : 0), .aggregate_limit_bps = config.multilink_rate_limit, .shared_bottleneck = config.multilink_shared_bottleneck});
+		stream.set_options({.aggregate_limit_bps = config.multilink_rate_limit, .shared_bottleneck = config.multilink_shared_bottleneck});
 		// The runtime initializes tracing after establishing this connection.
 		if (std::getenv("WIVRN_TRACING"))
 			stream.set_video_queue_drop_observer([](const video_queue_drop & drop) {
@@ -284,7 +284,7 @@ void wivrn::wivrn_connection::init(std::stop_token stop_token, std::function<voi
 
 	control.send(to_headset::handshake{.stream_port = port, .multilink_key = multilink_key, .endpoints = stream.endpoints(), .server_id = server_cookie()});
 
-	info_packet = std::get<from_headset::headset_info_packet>(receive(10s, bool(stream)).first);
+	info_packet = std::get<from_headset::headset_info_packet>(receive(10s).first);
 
 	last_received = std::chrono::steady_clock::now();
 	active = true;

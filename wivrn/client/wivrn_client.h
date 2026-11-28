@@ -67,10 +67,7 @@ public:
 	template <typename T>
 	void send_control(T && packet)
 	{
-		if (stream)
-			bytes_sent_ += stream.send_reliable(std::forward<T>(packet));
-		else
-			bytes_sent_ += control.send(std::forward<T>(packet));
+		bytes_sent_ += control.send(std::forward<T>(packet));
 	}
 
 	template <typename T>
@@ -98,11 +95,10 @@ public:
 		fds[0].events = POLLIN;
 		fds[0].fd = stream.get_fd();
 		fds[1].events = POLLIN;
-		fds[1].fd = stream ? -1 : control.get_fd();
+		fds[1].fd = control.get_fd();
 
 		timeout = dispatch_pending_packets([&] { return stream.receive_pending(&bytes_received_); }, std::forward<T>(visitor), timeout);
-		if (not stream)
-			timeout = dispatch_pending_packets([&] { return control.receive_pending(&bytes_received_); }, std::forward<T>(visitor), timeout);
+		timeout = dispatch_pending_packets([&] { return control.receive_pending(&bytes_received_); }, std::forward<T>(visitor), timeout);
 
 		int r = ::poll(fds, std::size(fds), timeout.count());
 		if (r < 0)

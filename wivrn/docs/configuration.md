@@ -114,8 +114,8 @@ one link.
 
 Video traffic is distributed using per-path capacity estimates and frame
 deadlines. Tracking and audio take priority over queued video. Control messages
-are delivered reliably and in order over surviving paths. Missing video packets
-can be repaired over another path when time remains before their deadline.
+use the original TCP connection. The existing video FEC and retransmission layer
+handles missing shards. Retransmitted shards can travel on any eligible UDP path.
 
 The encoder bitrate decreases when the estimated capacity cannot sustain the
 requested rate and rises back toward it as capacity recovers. The requested
@@ -133,12 +133,6 @@ every link and `fastest` keeps only the best measured path. The client's
 `preferred_interface` setting names the preferred link's interface, for example
 `wlan1`. When it is empty there is no preferred link, and `preferred` behaves
 like `all`.
-
-### `multilink-fec`
-
-Default value: `false`. On a link with 0.5% to 10% loss and spare capacity, adds
-one XOR parity packet to each group of four video packets, so a single lost
-packet in a group is rebuilt without a resend.
 
 ### `multilink-shared-bottleneck`
 

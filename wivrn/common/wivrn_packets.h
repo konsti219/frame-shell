@@ -42,7 +42,7 @@
 namespace wivrn
 {
 
-static constexpr int protocol_revision = 2;
+static constexpr int protocol_revision = 3;
 
 enum class device_id : uint8_t
 {

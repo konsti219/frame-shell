@@ -97,19 +97,7 @@ public:
 		try
 		{
 			if (active)
-			{
-				if (stream)
-				{
-					if constexpr (std::is_same_v<std::decay_t<T>, to_headset::video_shard>)
-						stream.send_protected_video(std::forward<T>(packet), std::chrono::steady_clock::now() + std::chrono::milliseconds(25));
-					else if constexpr (std::is_same_v<std::decay_t<T>, to_headset::application_icon>)
-						stream.send_bulk(std::forward<T>(packet));
-					else
-						stream.send_reliable(std::forward<T>(packet));
-				}
-				else
-					control.send(std::forward<T>(packet));
-			}
+				control.send(std::forward<T>(packet));
 		}
 		catch (...)
 		{
@@ -139,7 +127,7 @@ public:
 	}
 
 	template <typename T>
-	void send_stream(T && packet, std::chrono::steady_clock::time_point deadline = {}, bool protect = false)
+	void send_stream(T && packet, std::chrono::steady_clock::time_point deadline = {})
 	{
 		try
 		{
@@ -148,7 +136,7 @@ public:
 				if (stream)
 				{
 					if constexpr (std::is_same_v<std::decay_t<T>, to_headset::video_shard>)
-						stream.send_video(std::forward<T>(packet), deadline == std::chrono::steady_clock::time_point{} ? std::chrono::steady_clock::now() + std::chrono::milliseconds(packet.stream < to_headset::video_shard::desktop_streams ? 25 : 100) : deadline, protect);
+						stream.send_video(std::forward<T>(packet), deadline == std::chrono::steady_clock::time_point{} ? std::chrono::steady_clock::now() + std::chrono::milliseconds(packet.stream < to_headset::video_shard::desktop_streams ? 25 : 100) : deadline);
 					else
 						stream.send(std::forward<T>(packet));
 				}
@@ -177,7 +165,7 @@ public:
 		fds[0].events = POLLIN;
 		fds[0].fd = stream.get_fd();
 		fds[1].events = POLLIN;
-		fds[1].fd = stream ? -1 : control.get_fd();
+		fds[1].fd = control.get_fd();
 		fds[2].fd = wivrn_ipc_socket_monado->get_fd();
 		fds[2].events = POLLIN;
 
@@ -186,7 +174,7 @@ public:
 			last_received = std::chrono::steady_clock::now();
 			std::visit(std::forward<T>(visitor), std::move(*packet));
 		}
-		while (auto packet = stream ? std::nullopt : control.receive_pending())
+		while (auto packet = control.receive_pending())
 		{
 			if (not stream)
 				last_received = std::chrono::steady_clock::now();

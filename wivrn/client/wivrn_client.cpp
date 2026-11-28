@@ -25,6 +25,7 @@
 #include "spdlog/common.h"
 #include "utils/i18n.h"
 #include "wivrn_packets.h"
+#include <algorithm>
 #include <arpa/inet.h>
 #include <ifaddrs.h>
 #include <linux/ipv6.h>
@@ -59,30 +60,26 @@ void wivrn_session::handshake(T address, bool tcp_only, crypto::key & headset_ke
 	fds.events = POLLIN;
 	fds.fd = control.get_fd();
 
-	auto receive = [&](std::optional<std::chrono::seconds> timeout = std::nullopt) {
-		std::chrono::steady_clock::time_point timeout_abs{};
-		if (timeout)
-			timeout_abs = std::chrono::steady_clock::now() + *timeout;
-
-		while (true)
+	auto receive = [&](std::chrono::seconds timeout, bool confirm_stream = false) {
+		const auto timeout_abs = std::chrono::steady_clock::now() + timeout;
+		while (std::chrono::steady_clock::now() < timeout_abs)
 		{
-			auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(timeout_abs - std::chrono::steady_clock::now());
-			int r = ::poll(&fds, 1, std::max<int>(ms.count(), 100));
+			if (auto packet = control.receive_pending())
+				return std::move(*packet);
+			if (confirm_stream)
+				stream.send(from_headset::handshake{});
+
+			const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(timeout_abs - std::chrono::steady_clock::now());
+			const int r = ::poll(&fds, 1, std::clamp<int>(remaining.count(), 0, 100));
 			if (r < 0)
 				throw std::system_error(errno, std::system_category());
-
-			if (r > 0 && (fds.revents & POLLIN))
-			{
-				auto packet = control.receive();
-				if (not packet)
-					continue;
-
-				return std::move(*packet);
-			}
-
-			if (std::chrono::steady_clock::now() >= timeout_abs)
-				throw std::runtime_error(_("Timeout"));
+			if (fds.revents & (POLLHUP | POLLERR))
+				throw std::runtime_error("Error on control socket");
+			if (fds.revents & POLLIN)
+				if (auto packet = control.receive())
+					return std::move(*packet);
 		}
+		throw std::runtime_error(_("Timeout"));
 	};
 
 	send_control(from_headset::crypto_handshake{
@@ -187,14 +184,10 @@ void wivrn_session::handshake(T address, bool tcp_only, crypto::key & headset_ke
 			throw std::runtime_error(_("Incompatible server version"));
 	}
 
-	// may be on control socket if forced TCP
-	if (stream)
-		stream.send_reliable(from_headset::handshake{});
-	else
+	// Confirm on UDP so the server knows a streaming path is reachable.
+	if (not stream)
 		control.send(from_headset::handshake{});
-
-	// Complete bootstrap on TCP. Subsequent control messages use the bonded channel.
-	(void)std::get<to_headset::handshake>(receive(10s));
+	(void)std::get<to_headset::handshake>(receive(10s, bool(stream)));
 }
 
 wivrn_session::wivrn_session(sockaddr_in6 address, bool tcp_only, bool multilink_enabled, crypto::key & headset_keypair, std::function<std::string(int fd)> pin_enter) :

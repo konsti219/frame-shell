@@ -224,11 +224,11 @@ public:
 		return connection->has_stream();
 	}
 	template <typename T>
-	void send_stream(T && packet, std::chrono::steady_clock::time_point deadline = {}, bool protect = false)
+	void send_stream(T && packet, std::chrono::steady_clock::time_point deadline = {})
 	{
 		try
 		{
-			connection->send_stream(std::forward<T>(packet), deadline, protect);
+			connection->send_stream(std::forward<T>(packet), deadline);
 		}
 		catch (std::exception & e)
 		{

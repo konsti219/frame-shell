@@ -221,8 +221,6 @@ configuration::configuration()
 		if (auto it = json.find("bit-depth"); it != json.end())
 			bit_depth = *it;
 
-		if (auto it = json.find("multilink-fec"); it != json.end())
-			multilink_fec = it->get<bool>();
 		if (auto it = json.find("multilink-shared-bottleneck"); it != json.end())
 			multilink_shared_bottleneck = it->get<bool>();
 		if (auto it = json.find("multilink-rate-limit"); it != json.end())
