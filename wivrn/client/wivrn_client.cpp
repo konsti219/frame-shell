@@ -25,6 +25,7 @@
 #include "spdlog/common.h"
 #include "utils/i18n.h"
 #include "wivrn_packets.h"
+#include <algorithm>
 #include <arpa/inet.h>
 #include <ifaddrs.h>
 #include <linux/ipv6.h>
@@ -52,70 +53,33 @@ const char * handshake_error::what() const noexcept
 handshake_error::handshake_error(std::string_view message) :
         message(message) {}
 
-namespace
-{
-template <typename T>
-void init_stream(T & stream)
-{
-	stream.set_receive_buffer_size(1024 * 1024 * 5);
-	// Tracking, feedback and inputs as Wi-Fi voice: they win the medium against the incoming video, which halves
-	// their latency spikes on a busy link (only these small packets: the video keeps its own class)
-	try
-	{
-		stream.set_tos(IPTOS_DSCP_EF);
-	}
-	catch (std::exception & e)
-	{
-		spdlog::warn("Failed to set IP ToS to Expedited Forwarding: {}", e.what());
-	}
-}
-
-auto & port(sockaddr_in & sa)
-{
-	return sa.sin_port;
-}
-auto & port(sockaddr_in6 & sa)
-{
-	return sa.sin6_port;
-}
-} // namespace
-
 template <typename T>
 void wivrn_session::handshake(T address, bool tcp_only, crypto::key & headset_keypair, std::function<std::string(int fd)> pin_enter)
 {
-	// FIXME this comment
-	// Wait for handshake on control socket,
-	// then send ours on stream or control socket,
-	// finally wait for second server handshake
-
 	pollfd fds{};
 	fds.events = POLLIN;
 	fds.fd = control.get_fd();
 
-	auto receive = [&](std::optional<std::chrono::seconds> timeout = std::nullopt) {
-		std::chrono::steady_clock::time_point timeout_abs{};
-		if (timeout)
-			timeout_abs = std::chrono::steady_clock::now() + *timeout;
-
-		while (true)
+	auto receive = [&](std::chrono::seconds timeout, bool confirm_stream = false) {
+		const auto timeout_abs = std::chrono::steady_clock::now() + timeout;
+		while (std::chrono::steady_clock::now() < timeout_abs)
 		{
-			auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(timeout_abs - std::chrono::steady_clock::now());
-			int r = ::poll(&fds, 1, std::max<int>(ms.count(), 100));
+			if (auto packet = control.receive_pending())
+				return std::move(*packet);
+			if (confirm_stream)
+				stream.send(from_headset::handshake{});
+
+			const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(timeout_abs - std::chrono::steady_clock::now());
+			const int r = ::poll(&fds, 1, std::clamp<int>(remaining.count(), 0, 100));
 			if (r < 0)
 				throw std::system_error(errno, std::system_category());
-
-			if (r > 0 && (fds.revents & POLLIN))
-			{
-				auto packet = control.receive();
-				if (not packet)
-					continue;
-
-				return std::move(*packet);
-			}
-
-			if (std::chrono::steady_clock::now() >= timeout_abs)
-				throw std::runtime_error(_("Timeout"));
+			if (fds.revents & (POLLHUP | POLLERR))
+				throw std::runtime_error("Error on control socket");
+			if (fds.revents & POLLIN)
+				if (auto packet = control.receive())
+					return std::move(*packet);
 		}
+		throw std::runtime_error(_("Timeout"));
 	};
 
 	send_control(from_headset::crypto_handshake{
@@ -126,6 +90,34 @@ void wivrn_session::handshake(T address, bool tcp_only, crypto::key & headset_ke
 
 	to_headset::crypto_handshake crypto_handshake = std::get<to_headset::crypto_handshake>(receive(10s));
 
+	auto setup_stream = [&](const to_headset::handshake & offer) {
+		server_id_ = offer.server_id;
+		if (offer.stream_port <= 0 or tcp_only)
+			return;
+		auto primary = describe_endpoint(reinterpret_cast<const sockaddr *>(&address));
+		auto local = local_endpoints(0, primary.address.starts_with("127.") or primary.address == "::1");
+		auto remote = offer.endpoints;
+		primary.port = offer.stream_port;
+		if (std::ranges::none_of(remote, [&](const auto & endpoint) { return endpoint.address == primary.address; }))
+			remote.push_back(primary);
+		if (not multilink_enabled_)
+		{
+			sockaddr_storage source{};
+			socklen_t size = sizeof(source);
+			if (getsockname(control.get_fd(), reinterpret_cast<sockaddr *>(&source), &size) != 0)
+				throw std::system_error(errno, std::generic_category(), "Reading connection address");
+			const auto selected = describe_endpoint(reinterpret_cast<const sockaddr *>(&source));
+			const auto endpoint = std::ranges::find_if(local, [&](const auto & candidate) {
+				return candidate.address == selected.address and (not selected.scope or candidate.scope == selected.scope);
+			});
+			if (endpoint == local.end())
+				throw std::runtime_error(_("The selected network interface is unavailable"));
+			local = {*endpoint};
+			remote = {primary};
+		}
+		stream = stream_socket_t(false, offer.multilink_key, std::move(local), std::move(remote), multilink_enabled_, multilink_enabled_);
+	};
+
 	std::string pin = "000000";
 	switch (crypto_handshake.state)
 	{
@@ -135,15 +127,7 @@ void wivrn_session::handshake(T address, bool tcp_only, crypto::key & headset_ke
 			send_control(from_headset::crypto_handshake{});
 
 			to_headset::handshake h{std::get<to_headset::handshake>(receive(10s))};
-			if (h.stream_port > 0 && !tcp_only)
-			{
-				stream = decltype(stream)();
-
-				port(address) = htons(h.stream_port);
-
-				stream.connect(address);
-				init_stream(stream);
-			}
+			setup_stream(h);
 			break;
 		}
 
@@ -187,15 +171,7 @@ void wivrn_session::handshake(T address, bool tcp_only, crypto::key & headset_ke
 			send_control(from_headset::crypto_handshake{});
 
 			to_headset::handshake h{std::get<to_headset::handshake>(receive(10s))};
-			if (h.stream_port > 0 && !tcp_only)
-			{
-				stream = decltype(stream)();
-
-				stream.set_aes_key_and_ivs(s.stream_key, s.stream_iv_header_to_headset, s.stream_iv_header_from_headset);
-				port(address) = htons(h.stream_port);
-				stream.connect(address);
-				init_stream(stream);
-			}
+			setup_stream(h);
 			break;
 		}
 
@@ -208,31 +184,14 @@ void wivrn_session::handshake(T address, bool tcp_only, crypto::key & headset_ke
 			throw std::runtime_error(_("Incompatible server version"));
 	}
 
-	// may be on control socket if forced TCP
-	send_stream(from_headset::handshake{});
-
-	// Wait for second handshake
-	auto timeout = std::chrono::steady_clock::now() + 10s;
-	while (true)
-	{
-		if (poll([](const auto && packet) { return std::is_same_v<std::remove_cvref_t<decltype(packet)>, to_headset::handshake>; }, 100ms))
-		{
-			return;
-		}
-
-		if (std::chrono::steady_clock::now() >= timeout)
-			throw std::runtime_error(_("Timeout"));
-
-		// If using stream socket, the handshake might be lost
-		if (stream)
-		{
-			stream.send(from_headset::handshake{});
-		}
-	}
+	// Confirm on UDP so the server knows a streaming path is reachable.
+	if (not stream)
+		control.send(from_headset::handshake{});
+	(void)std::get<to_headset::handshake>(receive(10s, bool(stream)));
 }
 
-wivrn_session::wivrn_session(sockaddr_in6 address, bool tcp_only, crypto::key & headset_keypair, std::function<std::string(int fd)> pin_enter) :
-        control(address), stream(-1), address(address.sin6_addr)
+wivrn_session::wivrn_session(sockaddr_in6 address, bool tcp_only, bool multilink_enabled, crypto::key & headset_keypair, std::function<std::string(int fd)> pin_enter, const wivrn::network_endpoint * source) :
+        control(address, source), stream(), multilink_enabled_(multilink_enabled), address(address.sin6_addr)
 {
 	try
 	{
@@ -244,8 +203,8 @@ wivrn_session::wivrn_session(sockaddr_in6 address, bool tcp_only, crypto::key & 
 	}
 }
 
-wivrn_session::wivrn_session(sockaddr_in address, bool tcp_only, crypto::key & headset_keypair, std::function<std::string(int fd)> pin_enter) :
-        control(address), stream(-1), address(address.sin_addr)
+wivrn_session::wivrn_session(sockaddr_in address, bool tcp_only, bool multilink_enabled, crypto::key & headset_keypair, std::function<std::string(int fd)> pin_enter, const wivrn::network_endpoint * source) :
+        control(address, source), stream(), multilink_enabled_(multilink_enabled), address(address.sin_addr)
 {
 	try
 	{
