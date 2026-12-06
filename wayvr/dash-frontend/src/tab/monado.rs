@@ -1,4 +1,4 @@
-use std::{collections::HashMap, marker::PhantomData, rc::Rc};
+use std::{collections::HashMap, fs, marker::PhantomData, path::PathBuf, process::Command, rc::Rc};
 
 use wgui::{
 	components::{
@@ -42,6 +42,7 @@ impl TabNameEnum {
 #[derive(Clone)]
 enum Task {
 	SetBrightness(f32),
+	SetRefreshRateMode(i32),
 	SetTab(TabNameEnum),
 
 	// `ProcessList` tab
@@ -63,6 +64,8 @@ struct SubtabProcessList {
 
 struct SubtabGeneralSettings {
 	_state: ParserState,
+
+	rate_buttons: Vec<Rc<ComponentButton>>,
 
 	slider_keying_curve: Rc<ComponentSlider>,
 	slider_keying_despill: Rc<ComponentSlider>,
@@ -169,6 +172,11 @@ impl<T> Tab<T> for TabMonado<T> {
 					}
 				}
 				Task::SetBrightness(brightness) => self.set_brightness(frontend, data, brightness),
+				Task::SetRefreshRateMode(mode) => {
+					if let Subtab::GeneralSettings(tab) = &mut self.subtab {
+						tab.set_refresh_rate(frontend, mode);
+					}
+				}
 				Task::SetTab(tab) => {
 					frontend.layout.remove_children(self.id_content);
 					match tab {
@@ -231,6 +239,75 @@ fn yesno(n: bool) -> &'static str {
 
 const SLIDER_MULTIPLIER: f32 = 100.0;
 
+// The panel modes Monado can start in, shown in the format of: (XRT_COMPOSITOR_DESIRED_MODE, Hz).
+// Pulled from docs in monado.service.
+const REFRESH_RATES: [(i32, i32); 7] = [(6, 72), (5, 80), (4, 90), (3, 96), (2, 108), (0, 120), (1, 144)];
+
+fn refresh_override_path() -> PathBuf {
+	let home = std::env::var_os("HOME").expect("HOME is not set");
+	PathBuf::from(home).join(".config/systemd/user/monado.service.d/override.conf")
+}
+
+// The mode the override file sets, else default to 72 Hz.
+const DEFAULT_REFRESH_MODE: i32 = 6;
+
+// Pull the current mode from monado.service.d/override.conf
+fn parse_mode(line: &str) -> Option<i32> {
+	let (_, rest) = line.split_once("XRT_COMPOSITOR_DESIRED_MODE=")?;
+	rest.split_whitespace().next()?.parse().ok()
+}
+
+fn is_known_mode(mode: i32) -> bool {
+	REFRESH_RATES.iter().any(|&(known, _)| known == mode)
+}
+
+// The first valid mode in the override file, else the default (72 Hz).
+fn refresh_rate_mode() -> i32 {
+	fs::read_to_string(refresh_override_path())
+		.ok()
+		.and_then(|text| text.lines().filter_map(parse_mode).find(|&mode| is_known_mode(mode)))
+		.unwrap_or(DEFAULT_REFRESH_MODE)
+}
+
+// Stores the mode in the override then reloads systemd
+fn store_refresh_rate_mode(mode: i32) -> anyhow::Result<()> {
+	let path = refresh_override_path();
+	if let Some(parent) = path.parent() {
+		fs::create_dir_all(parent)?;
+	}
+
+	let text = fs::read_to_string(&path).unwrap_or_default();
+	let mut lines: Vec<String> = text.lines().map(|line| line.to_string()).collect();
+	let setting = format!("Environment=XRT_COMPOSITOR_DESIRED_MODE={mode}");
+
+	// Replace the line if it exists, otherwise add it.
+	let mut found = false;
+	for line in &mut lines {
+		if line.contains("XRT_COMPOSITOR_DESIRED_MODE=") {
+			*line = setting.clone();
+			found = true;
+			break;
+		}
+	}
+
+	if !found {
+		if !lines.iter().any(|line| line.trim() == "[Service]") {
+			lines.push("[Service]".to_string());
+		}
+		lines.push(setting);
+	}
+
+	let mut new_text = lines.join("\n");
+	new_text.push('\n');
+	fs::write(&path, new_text)?;
+
+	let status = Command::new("systemctl").args(["--user", "daemon-reload"]).status()?;
+	if !status.success() {
+		return Err(anyhow::anyhow!("systemctl --user datemon-reload failed"));
+	}
+	Ok(())
+}
+
 impl SubtabGeneralSettings {
 	fn new<T>(
 		parent_id: WidgetID,
@@ -238,7 +315,7 @@ impl SubtabGeneralSettings {
 		data: &mut T,
 		tasks: &Tasks<Task>,
 	) -> anyhow::Result<Self> {
-		let state = wgui::parser::parse_from_assets(&DOC_PARAMS_TAB_GENERAL_SETTINGS, &mut frontend.layout, parent_id)?;
+		let mut state = wgui::parser::parse_from_assets(&DOC_PARAMS_TAB_GENERAL_SETTINGS, &mut frontend.layout, parent_id)?;
 
 		// get brightness
 		let slider_brightness = state.fetch_component_as::<ComponentSlider>("slider_brightness")?;
@@ -251,6 +328,32 @@ impl SubtabGeneralSettings {
 					tasks.push(Task::SetBrightness(e.value / 100.0));
 				})
 			});
+		}
+
+		// Get refresh rate and add buttons for each hz
+		let id_refresh_rates = state.get_widget_id("refresh_rate_buttons")?;
+		let current_mode = refresh_rate_mode();
+		let mut rate_buttons = Vec::new();
+		for (mode, hz) in REFRESH_RATES {
+			let mut params = TemplateParams::new();
+			params.insert("text", format!("{hz} Hz"));
+			let button_data = state.realize_template(
+				&DOC_PARAMS_TAB_GENERAL_SETTINGS,
+				"RefreshRateButton",
+				&mut frontend.layout,
+				id_refresh_rates,
+				params,
+			)?;
+			let button = button_data.fetch_component_as::<ComponentButton>("rate_button")?;
+			button.set_sticky_state(&mut frontend.layout.common(), mode == current_mode);
+			button.on_click({
+				let tasks = tasks.clone();
+				Rc::new(move |_, _| {
+					tasks.push(Task::SetRefreshRateMode(mode));
+					Ok(())
+				})
+			});
+			rate_buttons.push(button);
 		}
 
 		let config = frontend.interface.general_config(data);
@@ -309,6 +412,7 @@ impl SubtabGeneralSettings {
 			slider_keying_saturation_range,
 			slider_keying_value_range,
 			cs_keying,
+			rate_buttons,
 		})
 	}
 
@@ -328,6 +432,18 @@ impl SubtabGeneralSettings {
 			val_range_s / SLIDER_MULTIPLIER,
 			val_range_v / SLIDER_MULTIPLIER,
 		);
+	}
+
+	fn set_refresh_rate<T>(&mut self, frontend: &mut Frontend<T>, mode: i32) {
+		if let Err(error) = store_refresh_rate_mode(mode) {
+			log::warn!("Could not set the refresh rate to {mode}: {error:#}");
+			return;
+		}
+
+		let mut common = frontend.layout.common();
+		for ((button_mode, _), button) in REFRESH_RATES.iter().zip(&self.rate_buttons) {
+			button.set_sticky_state(&mut common, *button_mode == mode);
+		}
 	}
 }
 
