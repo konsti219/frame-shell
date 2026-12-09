@@ -23,6 +23,11 @@
     </div>
   </template>
 
+  <!-- text -->
+  <template name="RefreshRateButton">
+    <Button id="rate_button" text="${text}" />
+  </template>
+
   <vars>
     <var key="s_width" value="500"/>
   </vars>
@@ -35,6 +40,10 @@
 
         <label translation="DISPLAY_BRIGHTNESS" />
         <Slider id="slider_brightness" width="300" height="24" min_value="0" max_value="140" />
+
+        <label text="Refresh rate" />
+        <label text="Takes effect the next time the vr stack starts." size="12" />
+        <div id="refresh_rate_buttons" flex_direction="row" gap="8" flex_wrap="wrap" width="~s_width" />
       </GroupBox>
 
       <!-- color keying -->
