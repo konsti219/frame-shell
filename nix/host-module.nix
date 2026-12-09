@@ -33,7 +33,8 @@ in
     };
     steamPackage = lib.mkOption {
       type = lib.types.nullOr lib.types.package;
-      default = null;
+      default = if config.programs.steam.enable then config.programs.steam.package else null;
+      defaultText = lib.literalExpression "config.programs.steam.package if programs.steam.enable, else null";
       description = "Steam in the server's PATH, to start Steam games from the shell.";
     };
     settings = lib.mkOption {
@@ -48,6 +49,8 @@ in
       # WayVR runs on the headset
       application = lib.mkDefault [ ];
       hid-forwarding = lib.mkDefault true;
+      # OpenVR games through the flake's patched xrizer
+      openvr-compat-path = lib.mkDefault "${packages.xrizer}/lib/xrizer";
       # Encoder rate-control window: smaller bursts on Wi-Fi
       encoder = lib.mkDefault [
         { options.buffer_ms = "50"; }
