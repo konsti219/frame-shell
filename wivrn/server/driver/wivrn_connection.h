@@ -74,6 +74,10 @@ public:
 	{
 		return active;
 	}
+	void reset_last_received()
+	{
+		last_received = std::chrono::steady_clock::now();
+	}
 	void reset(std::stop_token stop, TCP && tcp, std::function<void()> tick = {});
 	void shutdown();
 

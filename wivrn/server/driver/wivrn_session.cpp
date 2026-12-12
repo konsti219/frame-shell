@@ -1152,6 +1152,7 @@ struct refresh_rate_adjuster
 void wivrn_session::run_net(std::stop_token stop)
 {
 	resume_session();
+	connection->reset_last_received();
 	while (not stop.stop_requested())
 	{
 		try
@@ -1184,6 +1185,7 @@ void wivrn_session::run_net(std::stop_token stop)
 			try
 			{
 				resume_session();
+				connection->reset_last_received();
 				U_LOG_I("Headset connected, Session resumed.");
 			}
 			catch (const std::exception & e)
