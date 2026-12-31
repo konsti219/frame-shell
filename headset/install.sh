@@ -50,12 +50,35 @@ integrate() {
         sudo install -Dm644 "$prefix/session/frame-monado-keep.conf" /etc/atomic-update.conf.d/frame-monado.conf
     fi
     if "$manager_changed"; then systemctl --user restart steamos-manager.service; fi
+    integrate_wifi_wake
     local session
     session=$(steamosctl get-default-desktop-session)
     if [ "$session" != monado.desktop ]; then
         echo "$session" >"$prefix/previous-desktop-session"
         steamosctl set-default-desktop-session monado.desktop
     fi
+}
+
+# Root's part: reconnecting Wi-Fi right after a wake (share/wifi-wake), kept through SteamOS updates
+wifi_wake=/etc/NetworkManager/dispatcher.d/90-frame-wifi-wake
+wifi_wake_unit=/etc/systemd/system/frame-wifi-wake.service
+wifi_wake_keep=/etc/atomic-update.conf.d/frame-shell.conf
+integrate_wifi_wake() {
+    if cmp -s "$prefix/share/wifi-wake" "$wifi_wake" && cmp -s "$prefix/share/frame-wifi-wake.service" "$wifi_wake_unit" &&
+        cmp -s "$prefix/share/frame-shell-keep.conf" "$wifi_wake_keep" &&
+        systemctl is-enabled --quiet frame-wifi-wake.service; then
+        return
+    fi
+    echo "Installing the Wi-Fi reconnect after a wake in /etc (sudo):"
+    sudo install -Dm755 "$prefix/share/wifi-wake" "$wifi_wake"
+    sudo install -Dm644 "$prefix/share/frame-wifi-wake.service" "$wifi_wake_unit"
+    sudo install -Dm644 "$prefix/share/frame-shell-keep.conf" "$wifi_wake_keep"
+    sudo systemctl daemon-reload
+    sudo systemctl enable --quiet frame-wifi-wake.service
+    # The dispatcher remembers the network once it connects: tell it about the current one
+    local uuid
+    uuid=$(nmcli -g GENERAL.CON-UUID device show wlan0 2>/dev/null) || true
+    if [ -n "$uuid" ]; then sudo env CONNECTION_UUID="$uuid" "$wifi_wake" wlan0 up; fi
 }
 
 unintegrate() {
@@ -75,6 +98,12 @@ unintegrate() {
         [ -e /etc/atomic-update.conf.d/frame-monado.conf ]; then
         echo "Removing the Monado session entry from /etc (sudo):"
         sudo rm -rf /etc/frame-monado /etc/sddm.conf.d/zz-frame-monado.conf /etc/atomic-update.conf.d/frame-monado.conf
+    fi
+    if [ -e "$wifi_wake" ] || [ -e "$wifi_wake_unit" ] || [ -e "$wifi_wake_keep" ]; then
+        echo "Removing the Wi-Fi reconnect after a wake from /etc (sudo):"
+        sudo systemctl disable --quiet frame-wifi-wake.service 2>/dev/null || true
+        sudo rm -f "$wifi_wake" "$wifi_wake_unit" "$wifi_wake_keep" /run/frame-wifi-wake
+        sudo systemctl daemon-reload
     fi
 }
 

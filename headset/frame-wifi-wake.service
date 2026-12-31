@@ -1,0 +1,10 @@
+[Unit]
+Description=Reconnect Wi-Fi right after a wake (frame-shell)
+After=suspend.target
+
+[Service]
+Type=oneshot
+ExecStart=/etc/NetworkManager/dispatcher.d/90-frame-wifi-wake wake
+
+[Install]
+WantedBy=suspend.target

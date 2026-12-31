@@ -1,0 +1,59 @@
+#!/bin/bash
+# Reconnects Wi-Fi right after a wake. NetworkManager's full scan then takes 6.5 s at best and usually hangs until
+# wpa_supplicant's 10 s timeout (softapmanager restarts the headset's hotspot mid-scan), so instead: abort it, scan only
+# the channels the network was last seen on, connect. Runs as root, installed as NetworkManager dispatcher script
+# /etc/NetworkManager/dispatcher.d/90-frame-wifi-wake:
+#   wlan0 up   from the dispatcher: remember the connection and its channels
+#   wake       after a resume (frame-wifi-wake.service)
+set -u
+state=/run/frame-wifi-wake
+
+remember() {
+    local ssid freqs
+    ssid=$(iw dev wlan0 link | sed -n 's/^\s*SSID: //p')
+    [ -n "$ssid" ] && [ -n "${CONNECTION_UUID:-}" ] || return 0
+    # Every access point of this network the last scans saw, and the one it's on
+    freqs=$({
+        iw dev wlan0 link | awk '/freq:/ {print int($2)}'
+        iw dev wlan0 scan dump | awk -v ssid="$ssid" '/^BSS / {f = ""} /^\tfreq:/ {f = int($2)}
+            /^\tSSID: / && substr($0, 8) == ssid && f {print f}'
+    } | sort -un | tr '\n' ' ')
+    printf '%s\n%s\n%s\n' "$CONNECTION_UUID" "$ssid" "$freqs" >"$state"
+}
+
+state_of_wlan0() { nmcli -g GENERAL.STATE device show wlan0 2>/dev/null | cut -d' ' -f1; }
+
+wake() {
+    local uuid ssid freqs start=$EPOCHREALTIME
+    [ -r "$state" ] || exit 0
+    { read -r uuid && read -r ssid && read -r freqs; } <"$state" || exit 0
+    # NetworkManager manages wlan0 again shortly after the wake and starts its scan right away
+    for _ in $(seq 250); do
+        case $(state_of_wlan0) in
+            30) break ;;
+            40 | 50 | 60 | 70 | 80 | 90 | 100) exit 0 ;;
+        esac
+        sleep 0.02
+    done
+    [ "$(state_of_wlan0)" = 30 ] || exit 0
+    iw dev wlan0 scan abort 2>/dev/null
+    # The abort takes a moment, until then a new scan is refused as busy
+    local scanned=false
+    for _ in $(seq 100); do
+        # shellcheck disable=SC2086
+        if iw dev wlan0 scan freq $freqs ssid "$ssid" >/dev/null 2>&1; then scanned=true; break; fi
+        sleep 0.01
+    done
+    if "$scanned" && nmcli --wait 15 connection up "$uuid" ifname wlan0 >/dev/null; then
+        echo "Reconnected to $ssid $(((${EPOCHREALTIME/./} - ${start/./}) / 1000)) ms after the wake"
+    else
+        echo "Fast reconnect to $ssid failed, leaving it to NetworkManager"
+        nmcli device wifi rescan ifname wlan0 2>/dev/null
+    fi
+}
+
+case "${1:-}:${2:-}" in
+    wlan0:up) remember ;;
+    wake:) wake ;;
+esac
+exit 0

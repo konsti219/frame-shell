@@ -124,7 +124,9 @@ HEAD). `just deploy` restarts Monado only when its files changed. For runtime wo
 The installer (`headset/install.sh`, also in the bundle) puts everything in `~/.local/share/frame-shell` and only
 these outside it: the systemd user units and a steamos-manager drop-in in `~/.local/share/systemd/user`, the
 "Frame Shell" desktop entry and icon, the `~/.local/bin/wayvrctl` link, the session entry in `/etc/frame-monado`
-and `/etc/sddm.conf.d` (sudo, only when it changes), and the default desktop session. `install.sh uninstall`
+and `/etc/sddm.conf.d`, the Wi-Fi reconnect after a wake (`headset/wifi-wake` as NetworkManager dispatcher script,
+`frame-wifi-wake.service`, a SteamOS update keep list; all sudo, only when they change), and the default desktop
+session. `install.sh uninstall`
 removes those and restores the previous default session; `--purge` also removes settings, pairing and calibration.
 
 The PC server builds against the same frame-monado `main`, pinned in this repository's `flake.lock`
