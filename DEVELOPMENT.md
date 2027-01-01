@@ -70,6 +70,8 @@ shell's `PATH` holds `steamvr`, whose `path` gives Lepton a folder with frame-mo
 link to Monado's socket (Lepton mounts it as the Android runtime), and `podman`, which uses the user's own session
 bus and runtime folder when Steam runs in Plasma. `gamescope-0` links to WayVR's socket (KWin's in Plasma), the
 Wayland display Lepton expects.
+The `PATH`'s `steam` keeps the client on the update channel of SteamOS's own session, which a desktop start would leave
+(each switch downloads the whole client again).
 
 ## Several PCs
 

@@ -1,0 +1,14 @@
+#!/bin/bash
+# Steam's client on the update channel SteamOS's own session uses. Started as a desktop client it would switch to
+# steamdeck_stable, and each switch downloads the whole client again.
+set -euo pipefail
+channel=
+for manifest in "$HOME"/.local/share/Steam/package/steam_client_linux_arm64_beta_*_linuxarm64.manifest; do
+    [[ -e $manifest ]] || continue
+    if [[ -z $channel || $manifest -nt $newest ]]; then
+        newest=$manifest
+        channel=${manifest##*/steam_client_}
+        channel=${channel%_linuxarm64.manifest}
+    fi
+done
+exec /usr/bin/steam ${channel:+-clientbeta "$channel"} "$@"

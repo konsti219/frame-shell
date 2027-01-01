@@ -177,7 +177,7 @@ bundle:
     mkdir -p "$bundle/bin" "$bundle/lib" "$bundle/share" "$bundle/LICENSES/frame-monado"
     install -m755 "{{root}}/headset/install.sh" "$bundle/"
     install -m755 "{{root}}/headset/launcher" "$bundle/bin/frame-shell"
-    install -m755 -t "$bundle/bin" "{{root}}/headset/frame-sleep" "{{root}}/headset/steamvr" "{{root}}/headset/podman" \
+    install -m755 -t "$bundle/bin" "{{root}}/headset/frame-sleep" "{{root}}/headset/steam" "{{root}}/headset/steamvr" "{{root}}/headset/podman" \
         "$stage/frame-shell-client" "$stage/wayvr" "$stage/wayvrctl" "$stage/xwayland-satellite"
     install -m755 -t "$bundle/lib" "$stage/"*.so*
     cp -a "$stage/xrizer" "$bundle/lib/"
