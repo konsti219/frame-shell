@@ -420,6 +420,13 @@ impl PlayspaceMover {
         let calibration = stage * self.drag_offset.inverse();
         self.set_calibration(app, overlays, calibration);
         self.gravity.reset();
+        // Games on the headset that use the local space instead of the stage
+        if let Some(monado) = &app.monado_state {
+            let _ = monado
+                .ipc
+                .recenter_local_spaces()
+                .log_err("Could not recenter the local space");
+        }
     }
 
     pub fn reset_offset(
