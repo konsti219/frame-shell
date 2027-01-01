@@ -3,11 +3,11 @@
     "host-monado": {
       "flake": false,
       "locked": {
-        "lastModified": 1797800946,
-        "narHash": "sha256-SkaaF+dHGod0RKFvDzPMddpr7HYQbUhabYOZyascYM4=",
+        "lastModified": 1798820620,
+        "narHash": "sha256-EwPIamJWReOjUuY8odh2vUZrxbCIx/G9zVMhgmOBE6w=",
         "owner": "konsti219",
         "repo": "frame-monado",
-        "rev": "8ab2f472dd382a2c023c15a6df89d20c86c21c3a",
+        "rev": "403ea3f87282bbd7c236ced13b7d900cfc4b7922",
         "type": "github"
       },
       "original": {
