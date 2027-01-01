@@ -175,8 +175,16 @@ wivrn::TCP::TCP(int fd)
 
 namespace
 {
-void connect_tcp(int fd, const sockaddr * address, socklen_t size)
+void connect_tcp(int fd, const sockaddr * address, socklen_t size, const wivrn::network_endpoint * source)
 {
+	if (source)
+	{
+#ifndef __ANDROID__
+		if (setsockopt(fd, SOL_SOCKET, SO_BINDTODEVICE, source->interface.c_str(), source->interface.size() + 1) < 0)
+			throw std::system_error(errno, std::generic_category(), "Binding TCP socket to network interface");
+#endif
+		wivrn::bind_network_source(fd, *source);
+	}
 	int flags = fcntl(fd, F_GETFL);
 	fcntl(fd, F_SETFL, flags | O_NONBLOCK);
 	int error = 0;
@@ -193,33 +201,31 @@ void connect_tcp(int fd, const sockaddr * address, socklen_t size)
 		}
 	}
 	fcntl(fd, F_SETFL, flags);
-	if (error) {
-		::close(fd);
+	if (error)
 		throw std::system_error(error, std::generic_category());
-	}
 }
 }
 
-wivrn::TCP::TCP(sockaddr_in6 sa)
+wivrn::TCP::TCP(sockaddr_in6 sa, const network_endpoint * source)
 {
 	fd = socket(AF_INET6, SOCK_STREAM, 0);
 	if (fd < 0)
 		throw std::system_error{errno, std::generic_category()};
 	fcntl(fd, F_SETFD, FD_CLOEXEC);
 
-	connect_tcp(fd, (const sockaddr *)&sa, sizeof(sa));
+	connect_tcp(fd, reinterpret_cast<const sockaddr *>(&sa), sizeof(sa), source);
 
 	init();
 }
 
-wivrn::TCP::TCP(sockaddr_in sa)
+wivrn::TCP::TCP(sockaddr_in sa, const network_endpoint * source)
 {
 	fd = socket(AF_INET, SOCK_STREAM, 0);
 	if (fd < 0)
 		throw std::system_error{errno, std::generic_category()};
 	fcntl(fd, F_SETFD, FD_CLOEXEC);
 
-	connect_tcp(fd, (const sockaddr *)&sa, sizeof(sa));
+	connect_tcp(fd, reinterpret_cast<const sockaddr *>(&sa), sizeof(sa), source);
 
 	init();
 }

@@ -33,15 +33,16 @@
 #include <vector>
 #include <openxr/openxr.h>
 
-#include "wivrn_foveation.h"
+#include "network.h"
 #include "packed_quaternion.h"
 #include "smp.h"
+#include "wivrn_foveation.h"
 #include "wivrn_serialization_types.h"
 
 namespace wivrn
 {
 
-static constexpr int protocol_revision = 2;
+static constexpr int protocol_revision = 3;
 
 enum class device_id : uint8_t
 {
@@ -882,6 +883,10 @@ struct handshake
 {
 	// -1 if stream socket should not be used
 	int stream_port;
+	std::array<uint8_t, 32> multilink_key{};
+	uint8_t multilink_version = 2;
+	std::vector<network_endpoint> endpoints;
+	std::string server_id;
 };
 
 struct server_message
@@ -1055,6 +1060,34 @@ struct shell_message
 	std::vector<uint8_t> payload;
 };
 
+struct network_report
+{
+	struct link
+	{
+		std::string local_interface;
+		std::string remote_interface;
+		uint64_t capacity_bps = 0;
+		uint64_t sent_bps = 0;
+		float acknowledgement_loss = 0;
+	};
+	bool multilink = false;
+	uint32_t effective_bitrate = 0;
+	uint64_t submitted_frames = 0;
+	uint64_t decoded_frames = 0;
+	uint64_t late_frames = 0;
+	float decode_budget_ms = 0;
+	uint64_t expired_video = 0;
+	uint64_t repairs_sent = 0;
+	uint64_t queued_bytes = 0;
+	uint32_t reliable_messages = 0;
+	uint32_t bulk_messages = 0;
+	uint32_t protected_video_messages = 0;
+	uint64_t rejected_video = 0;
+	float oldest_control_ms = 0;
+	float tracking_age_ms = -1;
+	std::vector<link> links;
+};
+
 struct running_applications
 {
 	struct application
@@ -1087,7 +1120,8 @@ using packets = std::variant<
         application_icon,
         running_applications,
         desktop_surface,
-        shell_message>;
+        shell_message,
+        network_report>;
 } // namespace to_headset
 } // namespace wivrn
 
